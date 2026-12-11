@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, type EditionDetail, type EditionExclusionRow, type MyWishlist, type ParticipantRow, type PublicMeta } from '../api';
+import { api, ApiError, type EditionDetail, type WishlistView as WishlistViewData, type EditionExclusionRow, type MyWishlist, type ParticipantRow, type PublicMeta } from '../api';
 import type { EdTab } from '../components/BottomNav';
 import { HoldToReveal } from '../components/HoldToReveal';
+import { WishlistDisplay, WishlistView, safeUrl } from '../components/WishlistView';
 import { applyTheme } from '../theme';
 import { useI18n } from '../i18n';
 
@@ -100,6 +101,9 @@ function ActionBlock({ detail, reload }: { detail: EditionDetail; reload: () => 
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [card, setCard] = useState<Awaited<ReturnType<typeof api.drawCard>> | null>(null);
+  // The recipient's list comes with the reveal response, never preloaded.
+  const [recipientList, setRecipientList] = useState<WishlistViewData | null>(null);
+  const [showRecipientList, setShowRecipientList] = useState(false);
 
   useEffect(() => {
     if (detail.state !== 'open') void api.drawCard(detail.id).then(setCard);
@@ -131,7 +135,26 @@ function ActionBlock({ detail, reload }: { detail: EditionDetail; reload: () => 
         <div className="card stack">
           <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--muted)' }}>{t('edition.your_draw')}</div>
           {card.changed && <div className="error">{t('draw.changed')}</div>}
-          <HoldToReveal onReveal={async () => (await api.reveal(detail.id)).recipientFirstName} />
+          <HoldToReveal onReveal={async () => {
+            const r = await api.reveal(detail.id);
+            setRecipientList(r.recipientWishlist);
+            return r.recipientFirstName;
+          }} />
+          {/* Once the draw has been seen (now or on an earlier visit), the list is one tap away:
+              calling reveal again then has no side effect. */}
+          {recipientList || (card.state === 'checked' && !card.changed) ? (
+            <>
+              <button type="button" className="btn btn-ghost" aria-expanded={showRecipientList} onClick={async () => {
+                if (!recipientList) setRecipientList((await api.reveal(detail.id)).recipientWishlist);
+                setShowRecipientList((v) => !v);
+              }}>
+                🎁 {showRecipientList ? t('draw.hide_their_list') : t('draw.see_their_list')}
+              </button>
+              {showRecipientList && recipientList && <WishlistDisplay view={recipientList} />}
+            </>
+          ) : (
+            <div className="muted" style={{ fontSize: 13 }}>{t('draw.reveal_for_list')}</div>
+          )}
           {card.signedInAs && <div className="muted" style={{ fontSize: 13 }}>{t('draw.signed_in_as', { name: card.signedInAs })}</div>}
         </div>
       )}
@@ -312,6 +335,9 @@ function WishlistsTab({ editionId }: { editionId: string }) {
   const { t } = useI18n();
   const [wl, setWl] = useState<MyWishlist | null>(null);
   const [text, setText] = useState('');
+  const [url, setUrl] = useState('');
+  const [price, setPrice] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
   const [others, setOthers] = useState<Array<{ participantId: string; firstName: string; isYou: boolean; icon: string }>>([]);
 
   const load = useCallback(async () => {
@@ -333,15 +359,26 @@ function WishlistsTab({ editionId }: { editionId: string }) {
           <>
             {wl.items.map((it) => (
               <div key={it.id} style={{ display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--line)', paddingBottom: 6 }}>
-                <div style={{ flex: 1 }}>{it.text}{it.price ? <span className="muted"> · {it.price}</span> : null}</div>
+                <div style={{ flex: 1, overflowWrap: 'anywhere' }}>
+                  {safeUrl(it.url) ? <a href={safeUrl(it.url)!} target="_blank" rel="noopener noreferrer">{it.text}</a> : it.text}
+                  {it.price ? <span className="muted"> · {it.price}</span> : null}
+                </div>
                 <button className="btn btn-ghost" style={{ width: 'auto', minHeight: 32, padding: '0 8px' }} onClick={async () => setWl(await api.deleteItem(it.id))}>✕</button>
               </div>
             ))}
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input type="text" placeholder={t('wishlist.add_item')} value={text} onChange={(e) => setText(e.target.value)} style={{ flex: 1 }} />
-              <button className="btn btn-soft" style={{ width: 'auto' }} disabled={!text.trim()}
-                onClick={async () => { setWl(await api.addItem(editionId, { text: text.trim() })); setText(''); }}>{t('wishlist.add')}</button>
-            </div>
+            <form className="stack" style={{ gap: 8 }} onSubmit={async (e) => {
+              e.preventDefault();
+              if (!text.trim()) return;
+              setWl(await api.addItem(editionId, { text: text.trim(), url: url.trim() || undefined, price: price.trim() || undefined }));
+              setText(''); setUrl(''); setPrice('');
+            }}>
+              <input type="text" maxLength={200} placeholder={t('wishlist.add_item')} value={text} onChange={(e) => setText(e.target.value)} />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input type="text" inputMode="url" maxLength={500} placeholder={t('wishlist.link_optional')} value={url} onChange={(e) => setUrl(e.target.value)} style={{ flex: 3, minWidth: 0 }} />
+                <input type="text" maxLength={40} placeholder={t('wishlist.price_optional')} value={price} onChange={(e) => setPrice(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+              </div>
+              <button className="btn btn-soft" type="submit" disabled={!text.trim()}>{t('wishlist.add')}</button>
+            </form>
             {wl.state !== 'published' && <button className="btn btn-primary" disabled={wl.items.length === 0} onClick={async () => setWl(await api.publishWishlist(editionId))}>{t('wishlist.publish')}</button>}
             <button className="btn btn-ghost" onClick={async () => setWl(await api.surprise(editionId))}>{t('wishlist.switch_surprise')}</button>
           </>
@@ -351,12 +388,22 @@ function WishlistsTab({ editionId }: { editionId: string }) {
 
       <div className="card stack">
         <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--muted)' }}>{t('wishlist.everyone')}</div>
-        {others.map((o) => (
-          <div key={o.participantId} style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>{o.firstName}{o.isYou ? ` (${t('people.you')})` : ''}</span>
-            <span className="muted">{iconLabel(o.icon)}</span>
-          </div>
-        ))}
+        {others.map((o) => {
+          // Published lists of other participants expand in place.
+          const canOpen = o.icon === 'published' && !o.isYou;
+          const isOpen = open === o.participantId;
+          return (
+            <div key={o.participantId} className="stack" style={{ gap: 6 }}>
+              <button type="button" disabled={!canOpen} aria-expanded={canOpen ? isOpen : undefined}
+                onClick={() => setOpen(isOpen ? null : o.participantId)}
+                style={{ display: 'flex', justifyContent: 'space-between', gap: 8, width: '100%', background: 'none', border: 0, padding: 0, font: 'inherit', color: 'inherit', textAlign: 'left', cursor: canOpen ? 'pointer' : 'default' }}>
+                <span>{canOpen ? (isOpen ? '▾ ' : '▸ ') : ''}{o.firstName}{o.isYou ? ` (${t('people.you')})` : ''}</span>
+                <span className="muted">{iconLabel(o.icon)}</span>
+              </button>
+              {isOpen && <div style={{ paddingLeft: 16 }}><WishlistView editionId={editionId} participantId={o.participantId} /></div>}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
