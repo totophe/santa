@@ -151,6 +151,11 @@ export interface WishlistItem {
   note: string | null;
   addedAt: string;
 }
+/** Someone else's list as the API shows it: items only once published. */
+export type WishlistView =
+  | { state: 'not_yet' }
+  | { state: 'surprise' }
+  | { state: 'published'; updatedAt: string; items: WishlistItem[] };
 export interface MyWishlist {
   state: 'draft' | 'published' | 'surprise';
   publishedAt: string | null;
@@ -285,13 +290,12 @@ export const api = {
     request<{ wishlists: Array<{ participantId: string; firstName: string; isYou: boolean; icon: string }> }>(
       `/api/editions/${id}/wishlists`,
     ),
-  wishlistOf: (id: string, pid: string) =>
-    request<{ state: string; items?: WishlistItem[]; updatedAt?: string }>(`/api/editions/${id}/wishlists/${pid}`),
+  wishlistOf: (id: string, pid: string) => request<WishlistView>(`/api/editions/${id}/wishlists/${pid}`),
 
   runDraw: (id: string) =>
     request<{ participants: number; lookbackAchieved: number; relaxed: boolean }>(`/api/editions/${id}/draw`, { method: 'POST' }),
   drawCard: (id: string) => request<DrawCard>(`/api/editions/${id}/draw`),
-  reveal: (id: string) => request<{ recipientFirstName: string }>(`/api/editions/${id}/reveal`, { method: 'POST' }),
+  reveal: (id: string) => request<{ recipientFirstName: string; recipientWishlist: WishlistView }>(`/api/editions/${id}/reveal`, { method: 'POST' }),
   openChat: (id: string) => request(`/api/editions/${id}/open-chat`, { method: 'POST' }),
 
   chat: (id: string) =>

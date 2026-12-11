@@ -24,6 +24,7 @@ import { I18nService } from '../i18n/i18n.service';
 import { AccessService } from '../groups/access.service';
 import { AliasService } from '../aliases/alias.service';
 import { PushService } from '../push/push.service';
+import { WishlistsService, type WishlistView } from '../wishlists/wishlists.service';
 import {
   DrawService,
   type HistoryEdition,
@@ -56,6 +57,7 @@ export class DrawExecutionService {
     private readonly i18n: I18nService,
     private readonly aliases: AliasService,
     private readonly push: PushService,
+    private readonly wishlists: WishlistsService,
   ) {}
 
   /** Run the draw for an edition. Admin only. */
@@ -191,8 +193,13 @@ export class DrawExecutionService {
   /**
    * THE reveal endpoint — the only response in the whole app that contains a
    * recipient, and only the caller's own. Fetched on hold-completion.
+   * It also carries the recipient's wishlist (shared view: items only once
+   * published), so the giver never needs the recipient's participant ID.
    */
-  async reveal(editionId: string, user: SessionUser): Promise<{ recipientFirstName: string }> {
+  async reveal(
+    editionId: string,
+    user: SessionUser,
+  ): Promise<{ recipientFirstName: string; recipientWishlist: WishlistView }> {
     const ctx = await this.access.getEditionContext(editionId, user.id);
     if (ctx.edition.state === 'open') throw new ConflictException('not_drawn');
     if (!ctx.participant) throw new NotFoundException();
@@ -217,7 +224,8 @@ export class DrawExecutionService {
       if (firstCheck) await this.maybeOpenChat(editionId);
     }
 
-    return { recipientFirstName: firstName };
+    const recipientWishlist = await this.wishlists.viewOf(recipientParticipantId);
+    return { recipientFirstName: firstName, recipientWishlist };
   }
 
   /** Admin opens the chat early (before everyone has checked). */

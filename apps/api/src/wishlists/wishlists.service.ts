@@ -16,15 +16,9 @@ import {
 import type { SessionUser } from '../auth/auth.service';
 import { AccessService } from '../groups/access.service';
 import type { AddItemDto, UpdateItemDto } from './dto';
+import { toItemDto, toWishlistView, type ItemDto, type WishlistView } from './wishlist-view';
 
-export interface ItemDto {
-  id: string;
-  text: string;
-  url: string | null;
-  price: string | null;
-  note: string | null;
-  addedAt: Date;
-}
+export type { ItemDto, WishlistView } from './wishlist-view';
 
 @Injectable()
 export class WishlistsService {
@@ -182,14 +176,13 @@ export class WishlistsService {
     if (!ctx.participant && !ctx.isAdmin) throw new ForbiddenException();
     const participant = await Participant.findOne({ where: { id: participantId, editionId } });
     if (!participant) throw new NotFoundException();
+    return this.viewOf(participantId);
+  }
+
+  /** The shared view of a participant's list. Callers check access first. */
+  async viewOf(participantId: string): Promise<WishlistView> {
     const wl = await Wishlist.findOne({ where: { participantId } });
-    if (!wl || wl.state === 'draft') return { state: 'not_yet' as const };
-    if (wl.state === 'surprise') return { state: 'surprise' as const };
-    return {
-      state: 'published' as const,
-      updatedAt: wl.updatedAt,
-      items: await this.items(wl.id),
-    };
+    return toWishlistView(wl, wl?.state === 'published' ? await this.items(wl.id) : []);
   }
 
   async importable(user: SessionUser) {
@@ -263,14 +256,7 @@ export class WishlistsService {
       where: { wishlistId },
       order: [['position', 'ASC'], ['createdAt', 'ASC']],
     });
-    return items.map((i) => ({
-      id: i.id,
-      text: i.text,
-      url: i.url,
-      price: i.price,
-      note: i.note,
-      addedAt: i.createdAt,
-    }));
+    return items.map(toItemDto);
   }
 
   private async serializeOwn(wl: Wishlist) {
